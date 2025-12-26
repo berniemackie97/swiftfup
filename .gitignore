@@ -27,8 +27,10 @@ bin/
 *.dat*
 *.idx*
 *.zip
-server/cache/
-client/cache/
+server/cache/*
+!server/cache/README.md
+client/cache/*
+!client/cache/README.md
 
 # Logs
 *.log
