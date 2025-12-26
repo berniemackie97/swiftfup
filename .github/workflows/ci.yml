@@ -1,0 +1,257 @@
+name: SwiftFUP CI/CD
+
+on:
+  push:
+    branches: [ main, develop ]
+  pull_request:
+    branches: [ main, develop ]
+  workflow_dispatch:
+
+jobs:
+  build-server:
+    name: Build Server
+    runs-on: ubuntu-latest
+
+    strategy:
+      matrix:
+        java-version: [21]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up JDK ${{ matrix.java-version }}
+        uses: actions/setup-java@v4
+        with:
+          java-version: ${{ matrix.java-version }}
+          distribution: 'temurin'
+          cache: 'gradle'
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x server/gradlew
+        working-directory: ./
+
+      - name: Build server with Gradle
+        run: ./gradlew build --no-daemon --stacktrace
+        working-directory: ./server
+
+      - name: Run server tests
+        run: ./gradlew test --no-daemon --stacktrace
+        working-directory: ./server
+        continue-on-error: true
+
+      - name: Upload server artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: swiftfup-server-${{ github.sha }}
+          path: server/build/libs/*.jar
+          retention-days: 30
+
+      - name: Upload server test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: server-test-results-${{ github.sha }}
+          path: |
+            server/build/test-results/**/*.xml
+            server/build/reports/tests/**/*
+          retention-days: 14
+
+  build-client:
+    name: Build Client
+    runs-on: ubuntu-latest
+
+    strategy:
+      matrix:
+        java-version: [21]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up JDK ${{ matrix.java-version }}
+        uses: actions/setup-java@v4
+        with:
+          java-version: ${{ matrix.java-version }}
+          distribution: 'temurin'
+          cache: 'gradle'
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x client/gradlew
+        working-directory: ./
+
+      - name: Build client with Gradle
+        run: ./gradlew build --no-daemon --stacktrace
+        working-directory: ./client
+
+      - name: Run client tests
+        run: ./gradlew test --no-daemon --stacktrace
+        working-directory: ./client
+        continue-on-error: true
+
+      - name: Upload client artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: swiftfup-client-${{ github.sha }}
+          path: client/build/libs/*.jar
+          retention-days: 30
+
+      - name: Upload client test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: client-test-results-${{ github.sha }}
+          path: |
+            client/build/test-results/**/*.xml
+            client/build/reports/tests/**/*
+          retention-days: 14
+
+  code-quality:
+    name: Code Quality Analysis
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+          cache: 'gradle'
+
+      - name: Grant execute permissions
+        run: |
+          chmod +x server/gradlew
+          chmod +x client/gradlew
+
+      - name: Run server code quality checks
+        run: ./gradlew check --no-daemon
+        working-directory: ./server
+        continue-on-error: true
+
+      - name: Run client code quality checks
+        run: ./gradlew check --no-daemon
+        working-directory: ./client
+        continue-on-error: true
+
+  integration-test:
+    name: Integration Test
+    needs: [build-server, build-client]
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+
+      - name: Download server artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: swiftfup-server-${{ github.sha }}
+          path: ./server-dist
+
+      - name: Download client artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: swiftfup-client-${{ github.sha }}
+          path: ./client-dist
+
+      - name: Verify artifacts exist
+        run: |
+          echo "Server artifacts:"
+          ls -la ./server-dist
+          echo "Client artifacts:"
+          ls -la ./client-dist
+
+  release:
+    name: Create Release
+    needs: [build-server, build-client, code-quality]
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+
+      - name: Download server artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: swiftfup-server-${{ github.sha }}
+          path: ./server-dist
+
+      - name: Download client artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: swiftfup-client-${{ github.sha }}
+          path: ./client-dist
+
+      - name: Get current date
+        id: date
+        run: echo "date=$(date +'%Y-%m-%d-%H%M')" >> $GITHUB_OUTPUT
+
+      - name: Create Release
+        id: create_release
+        uses: actions/create-release@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tag_name: build-${{ steps.date.outputs.date }}
+          release_name: SwiftFUP Build ${{ steps.date.outputs.date }}
+          draft: false
+          prerelease: false
+        continue-on-error: true
+
+      - name: Package server
+        run: |
+          cd server-dist
+          zip -r ../swiftfup-server.zip .
+          cd ..
+
+      - name: Package client
+        run: |
+          cd client-dist
+          zip -r ../swiftfup-client.zip .
+          cd ..
+
+      - name: Upload Server Package
+        if: steps.create_release.outcome == 'success'
+        uses: actions/upload-release-asset@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          upload_url: ${{ steps.create_release.outputs.upload_url }}
+          asset_path: ./swiftfup-server.zip
+          asset_name: swiftfup-server.zip
+          asset_content_type: application/zip
+        continue-on-error: true
+
+      - name: Upload Client Package
+        if: steps.create_release.outcome == 'success'
+        uses: actions/upload-release-asset@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          upload_url: ${{ steps.create_release.outputs.upload_url }}
+          asset_path: ./swiftfup-client.zip
+          asset_name: swiftfup-client.zip
+          asset_content_type: application/zip
+        continue-on-error: true
