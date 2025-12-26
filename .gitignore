@@ -23,9 +23,12 @@ bin/
 # Kotlin
 .kotlin/
 
-# Cache files
+# Cache files (can be very large)
 *.dat*
 *.idx*
+*.zip
+server/cache/
+client/cache/
 
 # Logs
 *.log
